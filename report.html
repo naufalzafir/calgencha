@@ -187,6 +187,8 @@ input[type="checkbox"] { width: 16px; height: 16px; min-height: 0; padding: 0; a
 .subtle { color: var(--muted); font-size: 12.5px; }
 .sbox { width: 190px; }
 .mini { font-size: 12px; min-height: 28px; padding: 3px 8px; }
+.afrow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.afrow .subtle { flex: 1 1 240px; min-width: 0; }
 .cellbox { display: flex; flex-direction: column; gap: 4px; min-width: 0; border-radius: 6px; }
 .cthumb { position: relative; height: 64px; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; background: var(--surface-2); }
 .cthumb img { width: 100%; height: 100%; object-fit: contain; display: block; }
@@ -261,6 +263,13 @@ input[type="checkbox"] { width: 16px; height: 16px; min-height: 0; padding: 0; a
           </div>
         </div>
         <p class="subtle" id="draftState" aria-live="polite"></p>
+        <div class="afrow" id="afRow">
+          <button type="button" class="btn" id="afPick" title="Pick a folder on this computer. The report is saved there as a data file every minute.">Autosave to a folder…</button>
+          <button type="button" class="btn" id="afNow" hidden>Save now</button>
+          <button type="button" class="btn" id="afRe" hidden>Reconnect folder</button>
+          <button type="button" class="btn" id="afStop" hidden>Stop folder autosave</button>
+          <span class="subtle" id="afMsg" aria-live="polite"></span>
+        </div>
         <label class="sr" for="rTitle">Report title</label>
         <input id="rTitle" class="title-input" maxlength="140" placeholder="Report title, e.g. Report for service of …" autocomplete="off">
       </div>
@@ -481,7 +490,8 @@ const META_CHIPS = ['Customer', 'Date of service', 'Date of project', 'PIC', 'Se
 const INFO_CHIPS = ['Project', 'Date', 'Plant', 'Area', 'Section', 'Job scope'];
 const SEC_NAMES = { text: 'Text', bullets: 'Bullet list', table: 'Table', photos: 'Photos', beforeafter: 'Before / after', findings: 'Findings with photos' };
 
-let S = { coverFit: false, company: clone(DEFAULT_COMPANY), signoff: clone(DEFAULT_SIGN), title: '', meta: [], info: [], sections: [] };
+const newId = () => (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2);
+let S = { id: newId(), coverFit: false, company: clone(DEFAULT_COMPANY), signoff: clone(DEFAULT_SIGN), title: '', meta: [], info: [], sections: [] };
 try { const t = JSON.parse(localStorage.getItem('rb_template') || 'null'); if (t && t.company) { S.company = t.company; S.signoff = t.signoff || S.signoff; } } catch (e) {}
 function saveTplLocal() { try { localStorage.setItem('rb_template', JSON.stringify({ company: S.company, signoff: S.signoff })); } catch (e) {} }
 
@@ -549,7 +559,7 @@ function move(arr, i, d) { const j = i + d; if (j < 0 || j >= arr.length) return
 
 function undoable(msg, prev, restore) { toast(msg, { undo: () => { restore(prev); } }); }
 let hist = null;
-function snapshot() { return clone({ coverFit: S.coverFit, title: S.title, meta: S.meta, info: S.info, sections: S.sections, signoff: S.signoff }); }
+function snapshot() { return clone({ id: S.id, coverFit: S.coverFit, title: S.title, meta: S.meta, info: S.info, sections: S.sections, signoff: S.signoff }); }
 function restore(snap) { Object.assign(S, clone(snap)); renderAll(); }
 
 /* ---------- header / company ---------- */
@@ -801,6 +811,7 @@ function photosEditor(s, rerender) {
         field('Title above the photos (optional)', bindInput(g, 'title', { maxlength: 100, placeholder: 'e.g. Left barrier gate Post A' })),
         field('Photos per row', h('select', { onchange: e => { g.cols = +e.target.value; touch(); rerender(); } }, [1, 2, 3].map(n => h('option', { value: n, selected: g.cols === n }, n)), ), 'sm'),
         ...fitControls(g),
+        gi > 0 ? h('label', { class: 'msdone', style: 'padding-bottom:8px' }, h('input', { type: 'checkbox', checked: !!g.newPage, onchange: e => { g.newPage = e.target.checked; touch(); } }), 'Start on a new page') : null,
         h('label', { class: 'msdone', style: 'padding-bottom:8px' }, h('input', { type: 'checkbox', checked: g.frame !== false, onchange: e => { g.frame = e.target.checked; touch(); } }), 'Outer border'),
         iconBtn('↑', 'Move group up', () => { if (move(s.groups, gi, -1)) { touch(); rerender(); } }, gi === 0),
         iconBtn('↓', 'Move group down', () => { if (move(s.groups, gi, 1)) { touch(); rerender(); } }, gi === s.groups.length - 1),
@@ -844,6 +855,7 @@ function baEditor(s, rerender) {
         field('Sub-heading (optional)', bindInput(g, 'sub', { maxlength: 100 })),
         field('Title above the photos', bindInput(g, 'title', { maxlength: 100, placeholder: 'e.g. Lamella 1 pump 1' })),
         ...fitControls(g),
+        gi > 0 ? h('label', { class: 'msdone', style: 'padding-bottom:8px' }, h('input', { type: 'checkbox', checked: !!g.newPage, onchange: e => { g.newPage = e.target.checked; touch(); } }), 'Start on a new page') : null,
         iconBtn('×', 'Remove group', () => { const p = snapshot(); s.groups.splice(gi, 1); touch(); rerender(); undoable('Group removed', p, restore); })),
       h('div', { class: 'stack', style: 'gap:8px' }, pairs),
       h('div', {}, h('button', { type: 'button', class: 'btn', onclick: () => { g.pairs.push({ before: null, after: null }); touch(); rerender(); } }, '+ Add pair'),
@@ -901,7 +913,7 @@ $('#upData').addEventListener('change', e => { const f = e.target.files[0]; e.ta
   readJson(f, d => {
     if (d.kind === 'report-template') return toast('That is a template. Use Load template instead.', { error: true });
     if (d.kind !== 'report-data') return toast('That file is not saved report data.', { error: true });
-    const p = snapshot(); S.company = d.company || S.company; S.signoff = d.signoff || S.signoff; S.title = d.title || ''; S.coverFit = !!d.coverFit; S.meta = d.meta || []; S.info = d.info || []; S.sections = (d.sections || []);
+    const p = snapshot(); S.company = d.company || S.company; S.signoff = d.signoff || S.signoff; S.id = d.id || newId(); S.title = d.title || ''; S.coverFit = !!d.coverFit; S.meta = d.meta || []; S.info = d.info || []; S.sections = (d.sections || []);
     saveTplLocal(); renderAll(); undoable('Data loaded', p, restore);
   }); });
 $('#upTpl').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return;
@@ -1061,8 +1073,8 @@ function buildDocx(S) {
     if (s.type === 'text') cleanTxt(s.body).split(/\n\s*\n/).filter(x => x.trim()).forEach(p => body.push(para(runs(p.trim(), T), { after: 140, line: 276, jc: 'both' })));
     if (s.type === 'bullets') cleanTxt(s.items).split('\n').filter(x => x.trim()).forEach(l => body.push(para(runs(l.trim(), T), { num: 1, ind: [567, 283], after: 80 })));
     if (s.type === 'table') body.push(...tableXml(s), para('', { after: 120 }));
-    if (s.type === 'photos') { let k = 0; s.groups.forEach(g => body.push(...photoGroup(g, g.sub && g.sub.trim() ? String.fromCharCode(97 + k++) : null))); }
-    if (s.type === 'beforeafter') { let k = 0; s.groups.forEach(g => body.push(...baGroup(g, g.sub && g.sub.trim() ? String.fromCharCode(97 + k++) : null))); }
+    if (s.type === 'photos') { let k = 0; s.groups.forEach((g, gi) => { if (g.newPage && gi > 0) body.push(pbp()); body.push(...photoGroup(g, g.sub && g.sub.trim() ? String.fromCharCode(97 + k++) : null)); }); }
+    if (s.type === 'beforeafter') { let k = 0; s.groups.forEach((g, gi) => { if (g.newPage && gi > 0) body.push(pbp()); body.push(...baGroup(g, g.sub && g.sub.trim() ? String.fromCharCode(97 + k++) : null)); }); }
     if (s.type === 'findings') body.push(...findingsXml(s), para('', { after: 120 }));
   });
 
@@ -1351,7 +1363,8 @@ function renderDoc(S) {
       F.block(P('', { after: 120 }));
     } else if (s.type === 'photos' || s.type === 'beforeafter') {
       let k = 0;
-      s.groups.forEach(g => {
+      s.groups.forEach((g, gi) => {
+        if (g.newPage && gi > 0) F.breakPage();
         if (g.sub && g.sub.trim()) subHead(String.fromCharCode(97 + k++), g.sub);
         const cols = s.type === 'photos' ? (g.cols || 2) : 2, cw = Math.floor(W2 / cols), ws = Array.from({ length: cols }, () => cw); ws[cols - 1] += W2 - cw * cols;
         const units = [], head = [];
@@ -1545,13 +1558,84 @@ async function saveDraft() {
 }
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && draftReady && draftTimer) saveDraft(); });
 function normalise(d) {
-  return { company: { ...DEFAULT_COMPANY, ...(d.company || {}) }, signoff: Array.isArray(d.signoff) ? d.signoff : clone(DEFAULT_SIGN), title: d.title || '', coverFit: !!d.coverFit,
+  return { id: d.id || newId(), company: { ...DEFAULT_COMPANY, ...(d.company || {}) }, signoff: Array.isArray(d.signoff) ? d.signoff : clone(DEFAULT_SIGN), title: d.title || '', coverFit: !!d.coverFit,
     meta: Array.isArray(d.meta) ? d.meta : [], info: Array.isArray(d.info) ? d.info : [], sections: Array.isArray(d.sections) ? d.sections : [] };
 }
 $('#newBtn').addEventListener('click', () => {
-  const p = snapshot(), L = layout('blank'); S.title = ''; S.meta = L.meta; S.info = L.info; S.sections = L.sections; touch(); renderAll();
+  const p = snapshot(), L = layout('blank'); S.id = newId(); S.title = ''; S.meta = L.meta; S.info = L.info; S.sections = L.sections; touch(); renderAll();
   undoable('Started a new report', p, restore);
 });
+
+/* ================= autosave to a folder on this computer (Chrome / Edge) =================
+   One file per report: its name follows the title, and the same file is overwritten each time.
+   A report id stored inside the file tells "my own file" from some other file with the same name. */
+const af = { dir: null, name: '', id: '', last: '', at: null, chk: null, timer: 0, busy: false, state: '' };
+const afSupported = 'showDirectoryPicker' in window && window.isSecureContext;
+const clock = d => d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+function afRefresh() {
+  const has = !!af.dir, needs = af.state === 'needs';
+  $('#afPick').hidden = has || !afSupported; $('#afNow').hidden = !has || needs; $('#afStop').hidden = !has; $('#afRe').hidden = !needs;
+  let m = '';
+  if (!afSupported) m = 'Saving to a folder needs Chrome or Edge on a computer. Everywhere else, use Save data.';
+  else if (!has) m = 'Optional: pick a folder and the report is saved there automatically every minute.';
+  else if (needs) m = 'The browser needs your permission again for the folder “' + af.dir.name + '”. Click Reconnect folder.';
+  else if (af.state === 'error') m = 'Could not write to the folder “' + af.dir.name + '”. It will try again in a minute.';
+  else m = 'Autosaving every minute to “' + af.dir.name + '” as ' + (af.name || 'a data file') + (af.at ? ' · last autosave ' + clock(af.at) + (af.chk && af.chk - af.at > 2000 ? ' (checked ' + clock(af.chk) + ', no changes)' : '') : ' · waiting for the first save');
+  $('#afMsg').textContent = m;
+}
+async function afPerm(ask) {
+  if (!af.dir) return false; const o = { mode: 'readwrite' };
+  try { if ((await af.dir.queryPermission(o)) === 'granted') return true; if (ask && (await af.dir.requestPermission(o)) === 'granted') return true; } catch (e) {}
+  return false;
+}
+async function afFreeName(base) {
+  for (let n = 1; n < 40; n++) {
+    const nm = n === 1 ? base : base.replace(/\.json$/, ' (' + n + ').json');
+    let fh; try { fh = await af.dir.getFileHandle(nm); } catch (e) { return nm; }      // not there: free to use
+    try { const j = JSON.parse(await (await fh.getFile()).text()); if (j && j.id === S.id) return nm; } catch (e) {}   // our own file: reuse it
+  }
+  return base.replace(/\.json$/, ' (' + Date.now() + ').json');
+}
+async function afWrite() {
+  if (!af.dir || af.busy || !draftReady) return;
+  if (!(await afPerm(false))) { af.state = 'needs'; afRefresh(); return; }
+  af.busy = true;
+  try {
+    const text = JSON.stringify({ kind: 'report-data', v: 1, ...S });
+    const want = (S.title.trim() ? safeName(S.title) : 'Untitled report') + '.json';
+    const same = af.id === S.id;
+    const name = same && af.name === want ? want : await afFreeName(want);
+    if (!(same && name === af.name && text === af.last)) {
+      const fh = await af.dir.getFileHandle(name, { create: true }), w = await fh.createWritable();
+      await w.write(text); await w.close();
+      if (same && af.name && af.name !== name) { try { await af.dir.removeEntry(af.name); } catch (e) {} }   // the title changed: rename our own file, never leave a copy
+      af.name = name; af.id = S.id; af.last = text; af.at = new Date();
+      try { await idbSet('folder', { dir: af.dir, name, id: S.id }); } catch (e) {}
+    }
+    af.state = 'ok'; af.chk = new Date();
+  } catch (e) { console.error(e); af.state = 'error'; }
+  af.busy = false; afRefresh();
+}
+function afStart() { clearInterval(af.timer); af.state = 'ok'; af.timer = setInterval(afWrite, 60000); afRefresh(); }
+$('#afPick').addEventListener('click', async () => {
+  try {
+    const dir = await window.showDirectoryPicker({ id: 'report-builder', mode: 'readwrite' });
+    af.dir = dir; af.name = ''; af.id = ''; af.last = ''; af.at = null;
+    try { await idbSet('folder', { dir, name: '', id: S.id }); } catch (e) {}
+    afStart(); await afWrite();
+  } catch (e) { if (e.name !== 'AbortError') toast('Could not use that folder: ' + e.message, { error: true }); }
+});
+$('#afNow').addEventListener('click', async () => { await afWrite(); if (af.state === 'ok') toast('Saved to the folder.'); });
+$('#afRe').addEventListener('click', async () => { if (await afPerm(true)) { afStart(); await afWrite(); } else toast('Permission was not given.', { error: true }); });
+$('#afStop').addEventListener('click', async () => { clearInterval(af.timer); af.dir = null; af.at = null; af.state = ''; try { await idbSet('folder', null); } catch (e) {} afRefresh(); toast('Folder autosave stopped. The saved file stays in the folder.'); });
+async function afInit() {
+  afRefresh(); if (!afSupported) return;
+  try {
+    const f = await idbGet('folder'); if (!f || !f.dir) return;
+    af.dir = f.dir; if (f.id === S.id) { af.name = f.name || ''; af.id = S.id; }
+    if (await afPerm(false)) { afStart(); afWrite(); } else { af.state = 'needs'; afRefresh(); }
+  } catch (e) {}
+}
 
 /* ================= start ================= */
 (async function init() {
@@ -1561,6 +1645,7 @@ $('#newBtn').addEventListener('click', () => {
   draftReady = true; renderAll(); dirty = false;
   if (restored) { setDraftLabel('Restored from this browser'); toast('Restored your last report from this browser.'); }
   if (wideScreen()) setPane(true);
+  afInit();
 })();
 </script>
 </body>

@@ -187,6 +187,15 @@ input[type="checkbox"] { width: 16px; height: 16px; min-height: 0; padding: 0; a
 .subtle { color: var(--muted); font-size: 12.5px; }
 .sbox { width: 190px; }
 .mini { font-size: 12px; min-height: 28px; padding: 3px 8px; }
+.modalbg { position: fixed; inset: 0; z-index: 2500; background: rgba(0,0,0,.5); display: grid; place-items: center; padding: 16px; }
+.modal { background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 10px; width: min(640px, 100%); max-height: 85vh; display: flex; flex-direction: column; overflow: hidden; }
+.fvlist { overflow: auto; padding: 8px 16px 16px; display: flex; flex-direction: column; gap: 8px; }
+.fvitem { display: flex; flex-direction: column; gap: 2px; width: 100%; text-align: left; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-2); cursor: pointer; }
+.fvitem:hover { border-color: var(--muted); }
+.fvitem.cur { border-color: var(--accent); box-shadow: inset 3px 0 0 var(--accent); }
+.fvitem b { font-weight: 600; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.fvitem small { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.fvbadge { font: 600 10.5px var(--font-mono); letter-spacing: .04em; text-transform: uppercase; color: var(--on-accent); background: var(--accent); border-radius: 99px; padding: 1px 7px; }
 .afrow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .afrow .subtle { flex: 1 1 240px; min-width: 0; }
 .cellbox { display: flex; flex-direction: column; gap: 4px; min-width: 0; border-radius: 6px; }
@@ -265,6 +274,7 @@ input[type="checkbox"] { width: 16px; height: 16px; min-height: 0; padding: 0; a
         <p class="subtle" id="draftState" aria-live="polite"></p>
         <div class="afrow" id="afRow">
           <button type="button" class="btn" id="afPick" title="Pick a folder on this computer. The report is saved there as a data file every minute.">Autosave to a folder…</button>
+          <button type="button" class="btn" id="afList" hidden>Saved reports…</button>
           <button type="button" class="btn" id="afNow" hidden>Save now</button>
           <button type="button" class="btn" id="afRe" hidden>Reconnect folder</button>
           <button type="button" class="btn" id="afStop" hidden>Stop folder autosave</button>
@@ -367,6 +377,14 @@ input[type="checkbox"] { width: 16px; height: 16px; min-height: 0; padding: 0; a
   <p class="subtle" style="padding:0 16px 8px">Updates as you type. Page breaks in Word can differ slightly; the PDF matches this view.</p>
   <div class="pvpages" id="pvPages"></div>
 </aside>
+</div>
+
+<div class="modalbg" id="filesView" hidden>
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="fvTitle">
+    <div class="panel-head"><h2 id="fvTitle">Saved reports</h2><button type="button" class="btn" id="fvClose">Close</button></div>
+    <p class="subtle" id="fvInfo" style="padding:0 16px 8px"></p>
+    <div class="fvlist" id="fvList"></div>
+  </div>
 </div>
 
 <div class="pdfview" id="saveView" role="dialog" aria-modal="true" aria-label="Preview and save" hidden>
@@ -905,8 +923,13 @@ $('#layBtn').addEventListener('click', () => {
   undoable('Layout loaded', p, restore);
 });
 
+const dataPayload = src => ({ kind: 'report-data', v: 1, id: src.id, title: src.title, ...src });
+function applyData(d) {
+  S.company = d.company || S.company; S.signoff = d.signoff || S.signoff; S.id = d.id || newId(); S.title = d.title || ''; S.coverFit = !!d.coverFit;
+  S.meta = d.meta || []; S.info = d.info || []; S.sections = d.sections || []; saveTplLocal(); renderAll();
+}
 function download(obj, name) { saveBlob(new Blob([JSON.stringify(obj)], { type: 'application/json' }), name); }
-$('#saveData').addEventListener('click', () => { download({ kind: 'report-data', v: 1, ...clone(S) }, safeName(S.title) + ' (data).json'); dirty = false; toast('Data saved. Upload it later to carry on.'); });
+$('#saveData').addEventListener('click', () => { download(dataPayload(clone(S)), safeName(S.title) + ' (data).json'); dirty = false; toast('Data saved. Upload it later to carry on.'); });
 $('#saveTpl').addEventListener('click', () => { download({ kind: 'report-template', v: 1, company: S.company, signoff: S.signoff }, 'Report template.json'); toast('Template saved.'); });
 function readJson(file, cb) { const r = new FileReader(); r.onload = () => { try { cb(JSON.parse(r.result)); } catch (e) { toast('That file is not a valid saved file.', { error: true }); } }; r.readAsText(file); }
 $('#upData').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return;
@@ -1574,7 +1597,7 @@ const afSupported = 'showDirectoryPicker' in window && window.isSecureContext;
 const clock = d => d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 function afRefresh() {
   const has = !!af.dir, needs = af.state === 'needs';
-  $('#afPick').hidden = has || !afSupported; $('#afNow').hidden = !has || needs; $('#afStop').hidden = !has; $('#afRe').hidden = !needs;
+  $('#afPick').hidden = has || !afSupported; $('#afNow').hidden = !has || needs; $('#afList').hidden = !has || needs; $('#afStop').hidden = !has; $('#afRe').hidden = !needs;
   let m = '';
   if (!afSupported) m = 'Saving to a folder needs Chrome or Edge on a computer. Everywhere else, use Save data.';
   else if (!has) m = 'Optional: pick a folder and the report is saved there automatically every minute.';
@@ -1588,11 +1611,26 @@ async function afPerm(ask) {
   try { if ((await af.dir.queryPermission(o)) === 'granted') return true; if (ask && (await af.dir.requestPermission(o)) === 'granted') return true; } catch (e) {}
   return false;
 }
+/* read only the first few KB of a file: enough to see its kind, id and title without loading the photos */
+async function afHead(fh) {
+  try {
+    const f = await fh.getFile(), t = await f.slice(0, 4000).text();
+    if (!/"kind"\s*:\s*"report-data"/.test(t)) return null;
+    const id = (/"id"\s*:\s*"([^"]*)"/.exec(t) || [])[1] || '', m = /"title"\s*:\s*("(?:[^"\\]|\\.)*")/.exec(t); let title = '';
+    if (m) { try { title = JSON.parse(m[1]); } catch (e) {} }
+    return { id, title, mod: f.lastModified, size: f.size };
+  } catch (e) { return null; }
+}
+async function afFindById(id) {
+  if (!id) return '';
+  for await (const [name, h] of af.dir.entries()) { if (h.kind === 'file' && /\.json$/i.test(name)) { const hd = await afHead(h); if (hd && hd.id === id) return name; } }
+  return '';
+}
 async function afFreeName(base) {
   for (let n = 1; n < 40; n++) {
     const nm = n === 1 ? base : base.replace(/\.json$/, ' (' + n + ').json');
     let fh; try { fh = await af.dir.getFileHandle(nm); } catch (e) { return nm; }      // not there: free to use
-    try { const j = JSON.parse(await (await fh.getFile()).text()); if (j && j.id === S.id) return nm; } catch (e) {}   // our own file: reuse it
+    const hd = await afHead(fh); if (hd && hd.id && hd.id === S.id) return nm;          // our own file: reuse it
   }
   return base.replace(/\.json$/, ' (' + Date.now() + ').json');
 }
@@ -1601,8 +1639,9 @@ async function afWrite() {
   if (!(await afPerm(false))) { af.state = 'needs'; afRefresh(); return; }
   af.busy = true;
   try {
-    const text = JSON.stringify({ kind: 'report-data', v: 1, ...S });
+    const text = JSON.stringify(dataPayload(S));
     const want = (S.title.trim() ? safeName(S.title) : 'Untitled report') + '.json';
+    if (af.id !== S.id) { af.name = (await afFindById(S.id)) || ''; af.id = af.name ? S.id : ''; af.last = ''; }   // work out which saved file this report belongs to
     const same = af.id === S.id;
     const name = same && af.name === want ? want : await afFreeName(want);
     if (!(same && name === af.name && text === af.last)) {
@@ -1616,6 +1655,42 @@ async function afWrite() {
   } catch (e) { console.error(e); af.state = 'error'; }
   af.busy = false; afRefresh();
 }
+async function afOpenList() {
+  if (!af.dir) return;
+  if (!(await afPerm(true))) { af.state = 'needs'; afRefresh(); return; }
+  $('#filesView').hidden = false; document.body.style.overflow = 'hidden';
+  const box = $('#fvList'); box.innerHTML = ''; $('#fvInfo').textContent = 'Looking in “' + af.dir.name + '”…';
+  const rows = [];
+  try {
+    for await (const [name, h] of af.dir.entries()) { if (h.kind === 'file' && /\.json$/i.test(name)) { const hd = await afHead(h); if (hd) rows.push({ name, ...hd }); } }
+  } catch (e) { $('#fvInfo').textContent = 'Could not read the folder.'; return; }
+  rows.sort((a, b) => b.mod - a.mod);
+  $('#fvInfo').textContent = rows.length ? 'Click a report to open it. The one you are editing now is marked.' : 'No saved reports in “' + af.dir.name + '” yet. Your report is saved here within a minute.';
+  rows.forEach(r => {
+    const cur = af.id === S.id && af.name === r.name || (r.id && r.id === S.id);
+    const kb = r.size > 1048576 ? (r.size / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(r.size / 1024)) + ' KB';
+    box.append(h('button', { type: 'button', class: 'fvitem' + (cur ? ' cur' : ''), onclick: () => afOpen(r.name, cur) },
+      h('b', {}, r.title || r.name.replace(/( \(data\))?\.json$/i, ''), cur ? h('span', { class: 'fvbadge' }, 'Editing now') : null),
+      h('small', {}, r.name + ' · ' + new Date(r.mod).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) + ' · ' + kb)));
+  });
+}
+function afCloseList() { $('#filesView').hidden = true; if ($('#saveView').hidden) document.body.style.overflow = ''; }
+async function afOpen(name, isCurrent) {
+  if (isCurrent) { afCloseList(); return; }
+  try {
+    await afWrite();                                   // keep the report being left safe first
+    const fh = await af.dir.getFileHandle(name), d = JSON.parse(await (await fh.getFile()).text());
+    if (d.kind !== 'report-data') throw new Error('That file is not a saved report.');
+    const p = snapshot(); applyData(d);
+    af.name = name; af.id = S.id; af.last = d.id ? JSON.stringify(dataPayload(S)) : ''; af.at = af.at || new Date();
+    try { await idbSet('folder', { dir: af.dir, name, id: S.id }); } catch (e) {}
+    dirty = false; afCloseList(); afRefresh(); undoable('Opened ' + name, p, restore);
+  } catch (e) { toast('Could not open that file: ' + e.message, { error: true }); }
+}
+$('#afList').addEventListener('click', afOpenList);
+$('#fvClose').addEventListener('click', afCloseList);
+$('#filesView').addEventListener('click', e => { if (e.target === $('#filesView')) afCloseList(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#filesView').hidden) afCloseList(); });
 function afStart() { clearInterval(af.timer); af.state = 'ok'; af.timer = setInterval(afWrite, 60000); afRefresh(); }
 $('#afPick').addEventListener('click', async () => {
   try {

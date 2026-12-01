@@ -944,15 +944,26 @@ $('#upTpl').addEventListener('change', e => { const f = e.target.files[0]; e.tar
 
 /* ---- cover page: one description used by the preview, the PDF and the Word file ---- */
 function coverSpec(S, f) {
-  const sc = n => Math.round(n * f.s), out = [];
-  out.push({ t: S.title || 'Report', o: { sz: sc(44), before: Math.round(1000 * f.s), after: Math.round(700 * f.s) + f.gap, line: 260 } });
-  S.meta.filter(r => r.label.trim() || r.value.trim()).forEach(r => {
-    const lab = r.label.trim() ? r.label.trim() + ':' : '', lines = cleanTxt(r.value).split('\n'), z = sc(22);
-    if (lines.length > 1) {
-      out.push({ t: lab, o: { sz: z, after: 60, keepNext: 1 } });
-      lines.forEach((l, k) => out.push({ t: l, o: { sz: z, ind: [567, 0], after: k === lines.length - 1 ? Math.round(200 * f.s) + f.gap : 40 } }));
-    } else out.push({ t: (lab ? lab + ' ' : '') + r.value.trim(), o: { sz: z, after: Math.round(200 * f.s) + f.gap } });
-  });
+  const sc = n => Math.round(n * f.s), z = sc(22);
+  const rows = S.meta.filter(r => r.label.trim() || r.value.trim()).map(r => ({ lab: r.label.trim(), lines: cleanTxt(r.value).split('\n').map(l => l.trim()) }));
+  const maxc = Math.max(0, ...rows.map(r => r.lab.length));
+  const labW = Math.min(4400, Math.max(1100, Math.round(maxc * 0.74 * (z / 2) * 20) + 160)), colW = Math.round(300 * f.s);
+  return {
+    title: { t: S.title || 'Report', o: { sz: sc(44), before: Math.round(1000 * f.s), after: Math.round(600 * f.s) + f.gap, line: 260, jc: 'center' } },
+    rows, z, pad: Math.round(100 * f.s) + Math.round(f.gap / 2), ws: [labW, colW, 9893 - labW - colW]
+  };
+}
+/* label | colon | value, so the colons and the values line up in two straight columns */
+function coverEls(S, f) {
+  const c = coverSpec(S, f), out = [P(c.title.t, { sans: 1, b: 1, caps: 1, ...c.title.o })];
+  if (c.rows.length) {
+    const t = TBL(c.ws, { none: 1 }), o = { sans: 1, b: 1, caps: 1, sz: c.z };
+    c.rows.forEach(r => t.append(TR([
+      TD(c.ws[0], [P(r.lab, { ...o, before: c.pad, after: c.pad })], { va: 'top' }),
+      TD(c.ws[1], [P(r.lab ? ':' : '', { ...o, before: c.pad, after: c.pad })], { va: 'top' }),
+      TD(c.ws[2], r.lines.map((l, k) => P(l, { ...o, before: k ? 0 : c.pad, after: k === r.lines.length - 1 ? c.pad : 40 })), { va: 'top' })])));
+    out.push(t);
+  }
   return out;
 }
 /* "Fit the cover to the page": find the text size and spacing that fill the room above the sign-off boxes */
@@ -966,7 +977,7 @@ function coverFitParams(S) {
     const bodyH = PGH - TOPPX - Math.max(96, fh + 24 + 14); body.style.height = bodyH + 'px';
     const st = signTable(S); let signH = 0; if (st) { st.classList.add('dsign'); body.append(st); signH = st.offsetHeight; }
     const avail = bodyH - signH - 36;
-    const heightAt = f => { fc.innerHTML = ''; coverSpec(S, f).forEach(x => fc.append(P(x.t, { sans: 1, b: 1, caps: 1, ...x.o }))); return fc.offsetHeight; };
+    const heightAt = f => { fc.innerHTML = ''; coverEls(S, f).forEach(e => fc.append(e)); return fc.offsetHeight; };
     if (heightAt(base) >= avail) return base;
     let lo = 1, hi = 1.6; for (let i = 0; i < 10; i++) { const m = (lo + hi) / 2; if (heightAt({ s: m, gap: 0 }) <= avail) lo = m; else hi = m; }
     const f = { s: Math.floor(lo * 100) / 100, gap: 0 }, left = avail - heightAt(f), n = S.meta.filter(r => r.label.trim() || r.value.trim()).length + 1;
@@ -978,7 +989,7 @@ function signTable(S) {
   const boxes = S.signoff.filter(s => s.label.trim() || s.name.trim()); if (!boxes.length) return null;
   const W2 = 9893, cw = Math.floor(W2 / boxes.length), ws = boxes.map(() => cw); ws[ws.length - 1] += W2 - cw * boxes.length;
   const t = TBL(ws), cp = x => P(x, { sans: 1, sz: 16, caps: 1, jc: 'center', before: 30, after: 30 });
-  t.append(TR(boxes.map((b, i) => TD(ws[i], [cp(b.label)]))), TR(boxes.map((b, i) => TD(ws[i], [cp(b.name)], { h: 1500, va: 'bottom' }))));
+  t.append(TR(boxes.map((b, i) => TD(ws[i], [cp(b.label)]))), TR(boxes.map((b, i) => TD(ws[i], [], { h: 1150 }))), TR(boxes.map((b, i) => TD(ws[i], [cp(b.name)], { h: 480 }))));
   return t;
 }
 
@@ -1063,14 +1074,24 @@ function buildDocx(S) {
   const T = { font: TNR, sz: 22 };
   const body = [];
   /* ---- cover ---- */
-  coverSpec(S, coverFitParams(S)).forEach(x => body.push(para(runs(x.t, { font: ARI, b: 1, sz: x.o.sz, caps: 1 }), { before: x.o.before, after: x.o.after, line: x.o.line, ind: x.o.ind, keepNext: x.o.keepNext })));
+  const cvr = coverSpec(S, coverFitParams(S));
+  body.push(para(runs(cvr.title.t, { font: ARI, b: 1, sz: cvr.title.o.sz, caps: 1 }), { before: cvr.title.o.before, after: cvr.title.o.after, line: cvr.title.o.line, jc: 'center' }));
+  if (cvr.rows.length) {
+    const f = { font: ARI, b: 1, sz: cvr.z, caps: 1 };
+    body.push(tbl(cvr.ws, cvr.rows.map(r => tr([
+      tc(cvr.ws[0], [para(runs(r.lab, f), { before: cvr.pad, after: cvr.pad })], { va: 'top' }),
+      tc(cvr.ws[1], [para(runs(r.lab ? ':' : '', f), { before: cvr.pad, after: cvr.pad })], { va: 'top' }),
+      tc(cvr.ws[2], r.lines.map((l, k) => para(runs(l, f), { before: k ? 0 : cvr.pad, after: k === r.lines.length - 1 ? cvr.pad : 40 })), { va: 'top' })], { cant: false })), { none: 1, pad: 40 }));
+    body.push(para('', { line: 20, rule: 'exact' }));    // keeps this table apart from the sign-off table below
+  }
   const boxes = S.signoff.filter(s => s.label.trim() || s.name.trim());
   if (boxes.length) {
     const cw = Math.floor(W / boxes.length), ws = boxes.map(() => cw); ws[ws.length - 1] += W - cw * boxes.length;
     const cp = (t, o) => para(runs(t, { font: ARI, sz: 16, caps: 1, ...o }), { jc: 'center', before: 30, after: 30 });
     body.push(tbl(ws, [
       tr(boxes.map((b, i) => tc(ws[i], [cp(b.label, {})]))),
-      tr(boxes.map((b, i) => tc(ws[i], [cp(b.name, {})], { va: 'bottom' })), { h: 1500 })
+      tr(boxes.map((b, i) => tc(ws[i], [para('')])), { h: 1150 }),
+      tr(boxes.map((b, i) => tc(ws[i], [cp(b.name, {})])), { h: 480 })
     ], { float: '<w:tblpPr w:leftFromText="0" w:rightFromText="0" w:vertAnchor="margin" w:horzAnchor="margin" w:tblpXSpec="center" w:tblpYSpec="bottom"/><w:tblOverlap w:val="never"/>' }));
     body.push(para(''));   // anchor paragraph keeps the floating boxes on the cover page
   }
@@ -1347,7 +1368,7 @@ function renderDoc(S) {
   const C = S.company, F = new Flow(host, C), fc0 = F.fc, W2 = 9893;
   /* cover page */
   const cf = coverFitParams(S);
-  coverSpec(S, cf).forEach(x => fc0.append(P(x.t, { sans: 1, b: 1, caps: 1, ...x.o })));
+  coverEls(S, cf).forEach(e => fc0.append(e));
   const st = signTable(S);
   if (st) { st.classList.add('dsign'); F.cur.querySelector('.dbody').append(st); }
   const T = { sz: 22 };

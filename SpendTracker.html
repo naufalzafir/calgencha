@@ -395,6 +395,9 @@ function viewSettings(){
   <div class="two"><button class="p" onclick="exportData()">⬇ Download backup</button><button class="s" onclick="shareData()">📤 Share backup</button></div><br>
   <label>Load a backup file (.json)</label><input type="file" id="impFile" accept=".json,application/json" onchange="importFile(this)">
   <button class="s" onclick="exportCSV()">Export spendings as CSV (Excel)</button></div>
+  <div class="card"><h2>Autosave to a folder</h2>
+  <p class="mute" style="font-size:13px;margin-top:0">Pick a folder and the app saves a backup file there every minute while this page is open. The file is <b>spendtracker-autosave.json</b> and is replaced each time. It is not encrypted, so choose a private folder.</p>
+  <div id="asBox">${asBoxHtml()}</div></div>
   <div class="card"><h2>Danger zone</h2><button class="s" onclick="if(confirm('Delete ALL data?')){S=defaults();save();rollForward();render()}">Erase everything</button></div>`;
 }
 
@@ -505,6 +508,58 @@ function applyImport(mode){
   pending=null;save();rollForward();closeModal();render();alert('Backup loaded');
 }
 
+// ---------- autosave to a folder (Chrome / Edge on a computer) ----------
+const AS_FILE='spendtracker-autosave.json',AS_EVERY=60000;
+const AS={dir:null,perm:false,last:null,lastJson:'',err:'',busy:false,timer:null};
+const asSupported=typeof window.showDirectoryPicker==='function';
+function asIdb(){return new Promise((res,rej)=>{const r=indexedDB.open('spendtracker.autosave',1);r.onupgradeneeded=()=>r.result.createObjectStore('h');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)})}
+async function asGet(){try{const db=await asIdb();return await new Promise(res=>{const q=db.transaction('h').objectStore('h').get('dir');q.onsuccess=()=>res(q.result||null);q.onerror=()=>res(null)})}catch(e){return null}}
+async function asPut(v){try{const db=await asIdb();await new Promise(res=>{const t=db.transaction('h','readwrite');v?t.objectStore('h').put(v,'dir'):t.objectStore('h').delete('dir');t.oncomplete=t.onerror=()=>res()})}catch(e){}}
+function asBoxHtml(){
+  if(!asSupported)return'<div class="empty" style="padding:6px 0">This browser cannot save to a folder by itself. Use Chrome or Edge on a computer, or use “Download backup” above.</div>';
+  if(!AS.dir)return'<button class="p" onclick="asChoose()">📁 Choose folder</button>';
+  const st=AS.err?`<span class="bad">${esc(AS.err)}</span>`:AS.perm?(AS.last?'Last saved '+AS.last.toLocaleTimeString():'Waiting for the first save…'):'<span class="warn">Paused. Tap Resume to allow the folder again.</span>';
+  return`<div class="row" style="border-top:0"><div class="l"><div>📁 ${esc(AS.dir.name)}</div><small class="mute">${st}</small></div></div>
+  <div class="two">${AS.perm?'<button class="p" onclick="asWrite(true)">Save now</button>':'<button class="p" onclick="asResume()">Resume</button>'}<button class="s" onclick="asChoose()">Change folder</button></div>
+  <button class="s" style="width:100%;margin-top:10px" onclick="asStop()">Turn off autosave</button>`;
+}
+function asPaint(){const b=$('asBox');if(b)b.innerHTML=asBoxHtml()}
+async function asCheck(ask){
+  if(!AS.dir)return false;
+  try{let q=await AS.dir.queryPermission({mode:'readwrite'});if(q!=='granted'&&ask)q=await AS.dir.requestPermission({mode:'readwrite'});AS.perm=q==='granted'}catch(e){AS.perm=false}
+  return AS.perm;
+}
+function asTimer(){clearInterval(AS.timer);AS.timer=AS.dir&&AS.perm?setInterval(()=>asWrite(false),AS_EVERY):null}
+async function asWrite(force){
+  if(!AS.dir||!AS.perm||AS.busy)return;
+  const json=JSON.stringify(S,null,2);
+  if(!force&&json===AS.lastJson)return;
+  AS.busy=true;
+  try{
+    const fh=await AS.dir.getFileHandle(AS_FILE,{create:true}),w=await fh.createWritable();
+    await w.write(json);await w.close();AS.lastJson=json;AS.last=new Date();AS.err='';
+    if(force)toast('✅ Saved to '+AS.dir.name);
+  }catch(e){AS.err='Could not save: '+(e&&e.message?e.message:'folder not available');AS.perm=false;asTimer()}
+  AS.busy=false;asPaint();
+}
+async function asChoose(){
+  try{
+    const d=await window.showDirectoryPicker({id:'spendtracker',mode:'readwrite'});
+    AS.dir=d;AS.err='';AS.lastJson='';await asPut(d);
+    if(await asCheck(true)){asTimer();await asWrite(true)}
+  }catch(e){if(e&&e.name!=='AbortError')AS.err='Could not open that folder.'}
+  asPaint();
+}
+async function asResume(){if(await asCheck(true)){AS.err='';asTimer();await asWrite(true)}asPaint()}
+async function asStop(){clearInterval(AS.timer);AS.timer=null;AS.dir=null;AS.perm=false;AS.last=null;AS.err='';AS.lastJson='';await asPut(null);asPaint()}
+async function asInit(){
+  if(!asSupported)return;
+  AS.dir=await asGet();
+  if(AS.dir&&await asCheck(false)){asTimer();asWrite(true)}
+  asPaint();
+}
+document.addEventListener('visibilitychange',()=>{if(document.hidden)asWrite(false)});
+
 // ---------- PDF reports (uses the browser's Print > Save as PDF) ----------
 function repHead(title,sub){return`<h1>💰 ${title}</h1><div class="sub">${sub} · generated ${todayStr()}</div>`}
 function kpis(inc,sp,sv){return`<div class="kpi"><div><small>Income</small><b>${money(inc)}</b></div><div><small>Spent</small><b>${money(sp)}</b></div><div><small>Saved</small><b>${money(sv)}</b></div><div><small>Left over</small><b>${money(inc-sp-sv)}</b></div></div>`}
@@ -543,7 +598,7 @@ $('prev').onclick=()=>{if(tab==='year')year--;else month=addMonths(month,-1);ren
 $('next').onclick=()=>{if(tab==='year')year++;else month=addMonths(month,1);render()};
 $('tabs').onclick=e=>{const b=e.target.closest('button');if(b){tab=b.dataset.t;render();scrollTo(0,0)}};
 $('fab').onclick=()=>tab==='goals'?contribModal():spendModal();
-load();rollForward();render();
+load();rollForward();render();asInit();
 let lastDay=todayStr();document.addEventListener('visibilitychange',()=>{if(!document.hidden&&todayStr()!==lastDay){lastDay=todayStr();rollForward();render()}});
 </script>
 <script>if('serviceWorker' in navigator&&location.protocol!=='file:')window.addEventListener('load',function(){navigator.serviceWorker.register('sw.js').catch(function(){})});</script>

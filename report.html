@@ -851,8 +851,14 @@ function photosEditor(s, rerender) {
 }
 
 /* ---- before / after ---- */
+const baLabels = s => [(s.lblA || '').trim() || 'Before', (s.lblB || '').trim() || 'After'];
 function baEditor(s, rerender) {
   const wrap = h('div', { class: 'stack' });
+  const live = () => { const [a, b] = baLabels(s); wrap.querySelectorAll('.tagA').forEach(e => { e.textContent = a.toUpperCase(); }); wrap.querySelectorAll('.tagB').forEach(e => { e.textContent = b.toUpperCase(); }); };
+  wrap.append(h('div', { class: 'row2' },
+    h('div', { class: 'grow' }, field('Name of the first photo (default Before)', bindInput(s, 'lblA', { maxlength: 40, placeholder: 'Before' }, 'input', live))),
+    h('div', { class: 'grow' }, field('Name of the second photo (default After)', bindInput(s, 'lblB', { maxlength: 40, placeholder: 'After' }, 'input', live)))));
+  const [LA, LB] = baLabels(s);
   s.groups.forEach((g, gi) => {
     const slot = (pair, key, ck, label) => {
       const p = pair[key];
@@ -865,8 +871,8 @@ function baEditor(s, rerender) {
       touch(); rerender();
     };
     const pairs = g.pairs.map((pr, pi) => h('div', { class: 'pair' },
-      h('div', {}, h('div', { class: 'tag' }, 'BEFORE'), slot(pr, 'before', 'bc', 'Before')),
-      h('div', {}, h('div', { class: 'tag' }, 'AFTER'), slot(pr, 'after', 'ac', 'After')),
+      h('div', {}, h('div', { class: 'tag tagA' }, LA.toUpperCase()), slot(pr, 'before', 'bc', LA)),
+      h('div', {}, h('div', { class: 'tag tagB' }, LB.toUpperCase()), slot(pr, 'after', 'ac', LB)),
       iconBtn('×', 'Remove this pair', () => { g.pairs.splice(pi, 1); touch(); rerender(); })));
     wrap.append(h('div', { class: 'gbox' },
       h('div', { class: 'gtop' },
@@ -1127,7 +1133,7 @@ function buildDocx(S) {
     }
     if (s.type === 'table') body.push(...tableXml(s), para('', { after: 120 }));
     if (s.type === 'photos') { let k = 0; s.groups.forEach((g, gi) => { if (g.newPage && gi > 0) body.push(pbp()); body.push(...photoGroup(g, g.sub && g.sub.trim() ? String.fromCharCode(97 + k++) : null)); }); }
-    if (s.type === 'beforeafter') { let k = 0; s.groups.forEach((g, gi) => { if (g.newPage && gi > 0) body.push(pbp()); body.push(...baGroup(g, g.sub && g.sub.trim() ? String.fromCharCode(97 + k++) : null)); }); }
+    if (s.type === 'beforeafter') { let k = 0; s.groups.forEach((g, gi) => { if (g.newPage && gi > 0) body.push(pbp()); body.push(...baGroup(g, g.sub && g.sub.trim() ? String.fromCharCode(97 + k++) : null, s)); }); }
     if (s.type === 'findings') body.push(...findingsXml(s), para('', { after: 120 }));
   });
 
@@ -1175,12 +1181,12 @@ function buildDocx(S) {
     out.push(tbl(ws, rows, { none: g.frame === false }), para('', { after: 120 }));
     return out;
   }
-  function baGroup(g, letter) {
+  function baGroup(g, letter, s) {
     const out = []; const cw = Math.floor(W / 2), ws = [cw, W - cw];
     if (letter) out.push(subHead(letter, g.sub));
     const rows = [];
     if (g.title && g.title.trim()) rows.push(tr([tc(W, [para(runs(g.title.trim(), { font: TNR, sz: 20, b: 1, caps: 1 }), { jc: 'center', keepNext: 1, before: 40, after: 40 })], { span: 2 })]));
-    rows.push(tr(['Before', 'After'].map((t, i) => tc(ws[i], [para(runs(t, { font: TNR, sz: 20, b: 1, caps: 1 }), { jc: 'center', keepNext: 1, before: 30, after: 30 })])), { hdr: 1 }));
+    rows.push(tr(baLabels(s).map((t, i) => tc(ws[i], [para(runs(t, { font: TNR, sz: 20, b: 1, caps: 1 }), { jc: 'center', keepNext: 1, before: 30, after: 30 })])), { hdr: 1 }));
     g.pairs.forEach(p => rows.push(tr([tc(ws[0], photoCell(p.before, ws[0], 2, g)), tc(ws[1], photoCell(p.after, ws[1], 2, g))])));
     out.push(tbl(ws, rows), para('', { after: 120 }));
     return out;
@@ -1441,7 +1447,7 @@ function renderDoc(S) {
           const ph = g.photos.filter(p => hasSrc(p) || (p.caption && p.caption.trim()));
           for (let i = 0; i < ph.length; i += cols) units.push([TR(ws.map((w, j) => TD(w, photoCell(ph[i + j], w, cols, g))))]);
         } else {
-          head.push(TR(['Before', 'After'].map((t, i) => TD(ws[i], [P(t, { sz: 20, b: 1, caps: 1, jc: 'center', before: 30, after: 30 })]))));
+          head.push(TR(baLabels(s).map((t, i) => TD(ws[i], [P(t, { sz: 20, b: 1, caps: 1, jc: 'center', before: 30, after: 30 })]))));
           g.pairs.forEach(p => units.push([TR([TD(ws[0], photoCell(p.before, ws[0], 2, g)), TD(ws[1], photoCell(p.after, ws[1], 2, g))])]));
         }
         if (!units.length) { if (head.length && s.type === 'beforeafter') units.push([]); else { return; } }

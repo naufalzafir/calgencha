@@ -521,7 +521,7 @@ const newSection = type => {
     case 'table': return { ...base, heading: 'New table', cols: ['Column 1', 'Column 2', 'Column 3'], rows: [['', '', '']], center: false, num: false, numLabel: 'No.', picFit: 'frame', picBorder: true, picH: 4 };
     case 'photos': return { ...base, heading: 'Photos', newPage: true, intro: 'Please refer to the attachment on the following page', groups: [{ sub: '', title: '', cols: 2, frame: false, fit: 'frame', pborder: true, photos: [] }] };
     case 'beforeafter': return { ...base, heading: 'Completed project photos', newPage: true, groups: [{ sub: '', title: '', fit: 'frame', pborder: true, pairs: [{ before: null, after: null }] }] };
-    case 'findings': return { ...base, heading: 'Report summary', newPage: true, rows: [{ loc: '', photo: null, cap: '', finding: '', action: '' }] };
+    case 'findings': return { ...base, heading: 'Report summary', newPage: true, listStyle: 'bullet', rows: [{ loc: '', photo: null, cap: '', finding: '', action: '' }] };
   }
 };
 
@@ -695,7 +695,7 @@ function sectionCard(s, i) {
   const body = [];
   body.push(field('Note under the heading (optional)', bindInput(s, 'intro', { rows: 1, maxlength: 600, placeholder: 'e.g. Please refer to the attachment on the following page' }, 'textarea', null)));
   if (s.type === 'text') body.push(field('Text (leave a blank line between paragraphs)', bindInput(s, 'body', { rows: 5, maxlength: 6000 }, 'textarea')));
-  if (s.type === 'bullets') body.push(field('One bullet per line', bindInput(s, 'items', { rows: 5, maxlength: 4000 }, 'textarea')));
+  if (s.type === 'bullets') body.push(listSelect(s, 'style', 'bullet', 'List style'), field('One item per line', bindInput(s, 'items', { rows: 5, maxlength: 4000 }, 'textarea')));
   if (s.type === 'table') body.push(tableEditor(s, rerender));
   if (s.type === 'photos') body.push(photosEditor(s, rerender));
   if (s.type === 'beforeafter') body.push(baEditor(s, rerender));
@@ -885,8 +885,13 @@ function baEditor(s, rerender) {
 }
 
 /* ---- findings with photos ---- */
+function listSelect(s, key, dflt, label) {
+  const opts = [['bullet', 'Bullet list'], ['number', 'Numbered list'], ['plain', 'Plain lines (no bullets or numbers)']];
+  return field(label, h('select', { onchange: e => { s[key] = e.target.value; touch(); } }, opts.map(([v, t]) => h('option', { value: v, selected: (s[key] || dflt) === v }, t))));
+}
 function findingsEditor(s, rerender) {
   const wrap = h('div', { class: 'stack' });
+  wrap.append(h('div', { class: 'row2' }, h('div', { class: 'grow' }, listSelect(s, 'listStyle', 'plain', 'Style of the Finding and Action text')), h('span', { class: 'subtle', style: 'flex:2 1 240px' }, 'The heading (Finding: / Action:) sits on its own line. Type one item per line.')));
   s.rows.forEach((r, ri) => {
     const ph = hasSrc(r.photo)
       ? photoCard(r.photo, { onDel: () => { r.photo = null; touch(); rerender(); } })
@@ -897,8 +902,8 @@ function findingsEditor(s, rerender) {
       h('div', { class: 'fl', style: 'flex:0 0 150px' }, h('span', { class: 'lbl' }, 'No. ' + (ri + 1)), ph, cap, h('button', { type: 'button', class: 'linkbtn mini', onclick: () => pasteFromClipboard(setPh) }, 'Paste picture')),
       h('div', { class: 'fl' }, field('Location / component', bindInput(r, 'loc', { rows: 3, maxlength: 300, placeholder: 'Post B – Line 2\nRight barrier gate (relay)' }, 'textarea'))),
       h('div', { class: 'fl wide' },
-        field('Problem finding / condition', bindInput(r, 'finding', { rows: 2, maxlength: 400, placeholder: 'What was found' }, 'textarea')),
-        field('Recommended countermeasure', bindInput(r, 'action', { rows: 2, maxlength: 400, placeholder: 'What should be done' }, 'textarea'))),
+        field('Problem finding / condition', bindInput(r, 'finding', { rows: 2, maxlength: 800, placeholder: 'What was found. One item per line.' }, 'textarea')),
+        field('Recommended countermeasure', bindInput(r, 'action', { rows: 2, maxlength: 800, placeholder: 'What should be done. One item per line.' }, 'textarea'))),
       h('div', { class: 'acts', style: 'display:flex;flex-direction:column' },
         iconBtn('↑', 'Move up', () => { if (move(s.rows, ri, -1)) { touch(); rerender(); } }, ri === 0),
         iconBtn('↓', 'Move down', () => { if (move(s.rows, ri, 1)) { touch(); rerender(); } }, ri === s.rows.length - 1),
@@ -1115,13 +1120,21 @@ function buildDocx(S) {
     else if (pb) body.push(pbp());
     if (s.intro.trim()) body.push(para(runs(s.intro.trim(), { ...T, i: 0 }), { after: 140, ind: [284, 0] }));
     if (s.type === 'text') cleanTxt(s.body).split(/\n\s*\n/).filter(x => x.trim()).forEach(p => body.push(para(runs(p.trim(), T), { after: 140, line: 276, jc: 'both' })));
-    if (s.type === 'bullets') cleanTxt(s.items).split('\n').filter(x => x.trim()).forEach(l => body.push(para(runs(l.trim(), T), { num: 1, ind: [567, 283], after: 80 })));
+    if (s.type === 'bullets') {
+      const st = s.style || 'bullet';
+      if (st === 'bullet') cleanTxt(s.items).split('\n').filter(x => x.trim()).forEach(l => body.push(para(runs(l.trim(), T), { num: 1, ind: [567, 283], after: 80 })));
+      else body.push(...listParas(s.items, st, T, { after: 80 }, 284, 283));
+    }
     if (s.type === 'table') body.push(...tableXml(s), para('', { after: 120 }));
     if (s.type === 'photos') { let k = 0; s.groups.forEach((g, gi) => { if (g.newPage && gi > 0) body.push(pbp()); body.push(...photoGroup(g, g.sub && g.sub.trim() ? String.fromCharCode(97 + k++) : null)); }); }
     if (s.type === 'beforeafter') { let k = 0; s.groups.forEach((g, gi) => { if (g.newPage && gi > 0) body.push(pbp()); body.push(...baGroup(g, g.sub && g.sub.trim() ? String.fromCharCode(97 + k++) : null)); }); }
     if (s.type === 'findings') body.push(...findingsXml(s), para('', { after: 120 }));
   });
 
+  function listParas(text, st, f, p, left, mw) {
+    return cleanTxt(text).split('\n').map(l => l.trim()).filter(Boolean).map((l, i) => st === 'plain' ? para(runs(l, f), { ...p, ind: [left ? left + mw : 0, 0] })
+      : para(runs(st === 'bullet' ? '•' : (i + 1) + '.', f) + '<w:r><w:tab/></w:r>' + runs(l, f), { ...p, ind: [left + mw, mw] }));
+  }
   function tableXml(s) {
     const nm = !!s.num, n = s.cols.length + (nm ? 1 : 0), ws = tblWidths(n, nm, W), off = nm ? 1 : 0, picG = picGroup(s);
     const f = { font: TNR, sz: 20 }, jc = s.center ? 'center' : 'left';
@@ -1175,7 +1188,8 @@ function buildDocx(S) {
   function findingsXml(s) {
     const ws = [560, 1750, 2450, 2700, 2433], A = { font: ARI, sz: 17 };
     const hd = ['No.', 'Location / component', 'Inspection photo', 'Problem finding / condition', 'Recommended countermeasure / solution'];
-    const lab = (pre, t) => { t = (t || '').trim(); if (!t) return [para('')]; const rest = t.replace(new RegExp('^' + pre + ':?\\s*', 'i'), ''); return [para(runs(pre + ': ', { ...A, b: 1 }) + runs(rest, A), { before: 40, after: 40 })]; };
+    const lst = s.listStyle || 'plain';
+    const lab = (pre, t) => { t = (t || '').trim(); if (!t) return [para('')]; return [para(runs(pre + ':', { ...A, b: 1 }), { before: 40, after: 30, keepNext: 1 }), ...listParas(t.replace(new RegExp('^' + pre + ':?\\s*', 'i'), ''), lst, A, { after: 30 }, 0, 200)]; };
     const rows = [tr(hd.map((t, i) => tc(ws[i], [para(runs(t, { ...A, b: 1 }), { jc: 'center', before: 40, after: 40 })], { shade: 'DDEBF7' })), { hdr: 1 })];
     s.rows.forEach((r, ri) => {
       const pc = [];
@@ -1300,6 +1314,16 @@ function FRAME(p, cols, cwTw, g, o = {}) {
   im.src = p.src; im.style.cssText = `position:absolute;display:block;width:${dw}px;height:${dh}px;left:${(iw - dw) / 2}px;top:${(ih - dh) / 2}px`;
   ib.append(im); box.append(ib); d.append(box); return d;
 }
+/* list line: marker in its own column so wrapped lines line up under the text */
+function LI(mark, content, o, left, mw) {
+  const d = document.createElement('div'); d.className = 'dp' + (o.sans ? ' sa' : ''); const st = d.style;
+  st.fontSize = ((o.sz || 22) * 2 / 3) + 'px'; st.display = 'flex'; st.lineHeight = '1.15'; st.margin = `${twp(o.before || 0)}px 0 ${twp(o.after || 0)}px ${twp(left)}px`;
+  const m = document.createElement('span'), t = document.createElement('span'); m.style.cssText = `flex:none;width:${twp(mw)}px`; m.textContent = mark;
+  t.style.cssText = 'flex:1;min-width:0;overflow-wrap:break-word'; addText(t, content); d.append(m, t); return d;
+}
+function listEls(text, st, o, left, mw) {
+  return cleanTxt(text).split('\n').map(l => l.trim()).filter(Boolean).map((l, i) => st === 'plain' ? P(l, { ...o, ind: [left ? left + mw : 0, 0] }) : LI(st === 'bullet' ? '•' : (i + 1) + '.', l, o, left, mw));
+}
 function TBL(widths, o = {}) {
   const t = document.createElement('table'); t.className = 'dt' + (o.none ? ' nb' : ''); t.style.width = twp(widths.reduce((a, b) => a + b, 0)) + 'px';
   const cg = document.createElement('colgroup'); widths.forEach(w => { const c = document.createElement('col'); c.style.width = twp(w) + 'px'; cg.append(c); }); t.append(cg); return t;
@@ -1395,7 +1419,7 @@ function renderDoc(S) {
     if (s.heading.trim()) { num++; F.hold(P(`${num}. ${s.heading.trim()}`, { ...T, sz: 24, b: 1, u: 1, before: 240, after: 120 })); }
     if (s.intro.trim()) F.hold(P(s.intro.trim(), { ...T, ind: [284, 0], after: 140 }));
     if (s.type === 'text') { const ps = cleanTxt(s.body).split(/\n\s*\n/).filter(x => x.trim()); if (!ps.length) F.block(P('', {})); ps.forEach(p => F.block(P(p.trim(), { ...T, after: 140, line: 276, jc: 'both' }))); }
-    else if (s.type === 'bullets') { const ls = cleanTxt(s.items).split('\n').filter(x => x.trim()); if (!ls.length) F.block(P('', {})); ls.forEach(l => F.block(P('•  ' + l.trim(), { ...T, ind: [567, 283], after: 80 }))); }
+    else if (s.type === 'bullets') { const ls = cleanTxt(s.items).split('\n').filter(x => x.trim()); if (!ls.length) F.block(P('', {})); listEls(ls.join('\n'), s.style || 'bullet', { ...T, after: 80 }, 284, 283).forEach(e => F.block(e)); }
     else if (s.type === 'table') {
       const nm = !!s.num, n = s.cols.length + (nm ? 1 : 0), ws = tblWidths(n, nm, W2), off = nm ? 1 : 0, picG = picGroup(s);
       const txtP = t => cleanTxt(t).split('\n').map(l => P(l, { sz: 20, jc: s.center ? 'center' : 'left', before: 40, after: 40 }));
@@ -1428,7 +1452,8 @@ function renderDoc(S) {
     } else if (s.type === 'findings') {
       const ws = [560, 1750, 2450, 2700, 2433], A = { sans: 1, sz: 17 };
       const hd = ['No.', 'Location / component', 'Inspection photo', 'Problem finding / condition', 'Recommended countermeasure / solution'];
-      const lab = (pre, t) => { t = (t || '').trim(); if (!t) return [P('')]; return [P([{ t: pre + ': ', b: 1 }, { t: t.replace(new RegExp('^' + pre + ':?\\s*', 'i'), '') }], { ...A, before: 40, after: 40 })]; };
+      const lst = s.listStyle || 'plain';
+      const lab = (pre, t) => { t = (t || '').trim(); if (!t) return [P('')]; return [P([{ t: pre + ':', b: 1 }], { ...A, before: 40, after: 30 }), ...listEls(t.replace(new RegExp('^' + pre + ':?\\s*', 'i'), ''), lst, { ...A, after: 30 }, 0, 200)]; };
       const units = s.rows.map((r, ri) => {
         const pc = [];
         if (hasSrc(r.photo)) pc.push(IMG(r.photo, ws[2] / 567 - 0.4, 3.8, { before: 60, after: 30 }));

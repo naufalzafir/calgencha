@@ -196,6 +196,9 @@ input[type="checkbox"] { width: 16px; height: 16px; min-height: 0; padding: 0; a
 .fvitem b { font-weight: 600; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .fvitem small { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
 .fvbadge { font: 600 10.5px var(--font-mono); letter-spacing: .04em; text-transform: uppercase; color: var(--on-accent); background: var(--accent); border-radius: 99px; padding: 1px 7px; }
+.fmtbar { position: fixed; z-index: 2400; display: flex; gap: 2px; padding: 3px; background: var(--surface); border: 1px solid var(--line); border-radius: 7px; box-shadow: 0 4px 14px rgba(0,0,0,.22); }
+.fmtbar button { width: 28px; height: 28px; border: 0; border-radius: 5px; background: transparent; color: var(--ink); font: 700 14px var(--font-body); cursor: pointer; }
+.fmtbar button:hover { background: var(--surface-2); }
 .afrow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .afrow .subtle { flex: 1 1 240px; min-width: 0; }
 .cellbox { display: flex; flex-direction: column; gap: 4px; min-width: 0; border-radius: 6px; }
@@ -251,7 +254,7 @@ input[type="checkbox"] { width: 16px; height: 16px; min-height: 0; padding: 0; a
   </div>
   <header class="top">
     <div class="brand"><h1>Report Builder</h1><p>Fill in the details, add photos, then preview and save it as Word or PDF</p></div>
-    <p class="hint">Nothing is uploaded. Your report is saved automatically in this browser on this device. Use Save data to keep a copy or move it to another device.</p>
+    <p class="hint">Nothing is uploaded. Your report is saved automatically in this browser on this device. Use Save data to keep a copy or move it to another device. In any text box, select words and press B, I or U (or Ctrl+B, Ctrl+I, Ctrl+U) to make them <b>bold</b>, <i>italic</i> or <u>underlined</u>. The box shows them between ** ** , * * and __ __ markers.</p>
   </header>
 
   <section class="panel" aria-label="Report header">
@@ -1032,13 +1035,30 @@ function rpr(o) {
 }
 const wr = (t, o) => t ? `<w:r>${rpr(o)}<w:t xml:space="preserve">${esc(t)}</w:t></w:r>` : '';
 /* text -> runs. New lines become line breaks; 1st, 2nd, 12th get a raised ending automatically */
+/* **bold**, *italic* and __underline__ typed inside any text box */
+function fmtSegs(str) {
+  const out = []; let b = 0, i = 0, u = 0, buf = '', pos = 0, m; const re = /\*\*|__|\*/g;
+  const flush = () => { if (buf) out.push({ t: buf, b, i, u }); buf = ''; };
+  while ((m = re.exec(str))) {
+    const k = m[0], flag = k === '**' ? 'b' : k === '*' ? 'i' : 'u', cur = flag === 'b' ? b : flag === 'i' ? i : u;
+    const prev = str[m.index - 1], next = str[m.index + k.length];
+    const opens = !cur && next && !/\s/.test(next) && str.indexOf(k, m.index + k.length + 1) > -1, closes = cur && prev && !/\s/.test(prev);
+    if (!opens && !closes) continue;                     // a lone * or __ stays as ordinary text
+    buf += str.slice(pos, m.index); flush(); pos = m.index + k.length;
+    if (flag === 'b') b = cur ? 0 : 1; else if (flag === 'i') i = cur ? 0 : 1; else u = cur ? 0 : 1;
+  }
+  buf += str.slice(pos); flush(); return out;
+}
 function runs(text, o = {}) {
   const out = []; const lines = cleanTxt(text).split('\n');
   lines.forEach((ln, li) => {
     if (li) out.push(`<w:r>${rpr(o)}<w:br/></w:r>`);
-    const re = /(\d)(st|nd|rd|th)\b/g; let last = 0, m;
-    while ((m = re.exec(ln))) { out.push(wr(ln.slice(last, m.index + 1), o), wr(m[2], { ...o, sup: 1 })); last = m.index + m[0].length; }
-    out.push(wr(ln.slice(last), o));
+    fmtSegs(ln).forEach(g => {
+      const q = { ...o }; if (g.b) q.b = 1; if (g.i) q.i = 1; if (g.u) q.u = 1;
+      const re = /(\d)(st|nd|rd|th)\b/g; let last = 0, m;
+      while ((m = re.exec(g.t))) { out.push(wr(g.t.slice(last, m.index + 1), q), wr(m[2], { ...q, sup: 1 })); last = m.index + m[0].length; }
+      out.push(wr(g.t.slice(last), q));
+    });
   });
   return out.join('');
 }
@@ -1287,9 +1307,13 @@ function fitCm(w, hh, mw, mh) { let cw = mw, ch = mw * hh / w; if (ch > mh) { ch
 function addText(el, text) {
   cleanTxt(text).split('\n').forEach((ln, li) => {
     if (li) el.append(document.createElement('br'));
-    const re = /(\d)(st|nd|rd|th)\b/g; let last = 0, m;
-    while ((m = re.exec(ln))) { el.append(ln.slice(last, m.index + 1)); const s = document.createElement('sup'); s.textContent = m[2]; el.append(s); last = m.index + m[0].length; }
-    el.append(ln.slice(last));
+    fmtSegs(ln).forEach(g => {
+      let host = el;
+      if (g.b || g.i || g.u) { host = document.createElement('span'); if (g.b) host.style.fontWeight = '700'; if (g.i) host.style.fontStyle = 'italic'; if (g.u) host.style.textDecoration = 'underline'; el.append(host); }
+      const re = /(\d)(st|nd|rd|th)\b/g; let last = 0, m;
+      while ((m = re.exec(g.t))) { host.append(g.t.slice(last, m.index + 1)); const sp = document.createElement('sup'); sp.textContent = m[2]; host.append(sp); last = m.index + m[0].length; }
+      host.append(g.t.slice(last));
+    });
   });
 }
 function P(content, o = {}) {
@@ -1763,6 +1787,40 @@ async function afInit() {
     if (await afPerm(false)) { afStart(); afWrite(); } else { af.state = 'needs'; afRefresh(); }
   } catch (e) {}
 }
+
+/* ================= bold / italic / underline for any text box ================= */
+const fmtBar = h('div', { class: 'fmtbar', hidden: true, role: 'toolbar', 'aria-label': 'Text formatting' },
+  h('button', { type: 'button', 'data-f': 'b', title: 'Bold (Ctrl+B)', 'aria-label': 'Bold' }, 'B'),
+  h('button', { type: 'button', 'data-f': 'i', title: 'Italic (Ctrl+I)', 'aria-label': 'Italic', style: 'font-style:italic' }, 'I'),
+  h('button', { type: 'button', 'data-f': 'u', title: 'Underline (Ctrl+U)', 'aria-label': 'Underline', style: 'text-decoration:underline' }, 'U'));
+document.body.append(fmtBar);
+let fmtEl = null;
+const fmtOk = el => !!el && (el.tagName === 'TEXTAREA' || (el.tagName === 'INPUT' && (!el.type || el.type === 'text'))) && !el.closest('.fmtbar');
+function fmtPlace() {
+  if (!fmtEl || !fmtEl.isConnected) { fmtBar.hidden = true; return; }
+  const r = fmtEl.getBoundingClientRect();
+  if (r.bottom < 0 || r.top > innerHeight) { fmtBar.hidden = true; return; }
+  fmtBar.hidden = false; const w = fmtBar.offsetWidth || 96;
+  fmtBar.style.top = (r.top > 44 ? r.top - 38 : Math.min(innerHeight - 40, r.bottom + 4)) + 'px';
+  fmtBar.style.left = Math.max(8, Math.min(r.left, innerWidth - w - 8)) + 'px';
+}
+document.addEventListener('focusin', e => { if (fmtOk(e.target)) { fmtEl = e.target; fmtPlace(); } else if (!e.target.closest || !e.target.closest('.fmtbar')) { fmtEl = null; fmtBar.hidden = true; } });
+window.addEventListener('scroll', fmtPlace, true); window.addEventListener('resize', fmtPlace);
+fmtBar.addEventListener('mousedown', e => e.preventDefault());
+fmtBar.addEventListener('click', e => { const b = e.target.closest('button'); if (b) applyFmt(b.dataset.f); });
+function applyFmt(kind) {
+  const el = fmtEl; if (!el || !el.isConnected) return; const mk = { b: '**', i: '*', u: '__' }[kind], L = mk.length;
+  const v = el.value, a = el.selectionStart, z = el.selectionEnd, sel = v.slice(a, z); let nv, na, nz;
+  const boldAround = v.slice(a - 2, a) === '**' && v.slice(z, z + 2) === '**';
+  if (sel.length > 2 * L && sel.startsWith(mk) && sel.endsWith(mk) && !(kind === 'i' && sel.startsWith('**') && !sel.startsWith('***'))) { nv = v.slice(0, a) + sel.slice(L, -L) + v.slice(z); na = a; nz = z - 2 * L; }
+  else if (v.slice(a - L, a) === mk && v.slice(z, z + L) === mk && !(kind === 'i' && boldAround && v.slice(a - 3, a) !== '***')) { nv = v.slice(0, a - L) + sel + v.slice(z + L); na = a - L; nz = z - L; }
+  else { nv = v.slice(0, a) + mk + sel + mk + v.slice(z); na = a + L; nz = z + L; }
+  el.value = nv; el.setSelectionRange(na, nz); el.dispatchEvent(new Event('input', { bubbles: true })); el.focus(); fmtPlace();
+}
+document.addEventListener('keydown', e => {
+  if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || !fmtOk(e.target)) return;
+  const k = e.key.toLowerCase(); if (k === 'b' || k === 'i' || k === 'u') { e.preventDefault(); fmtEl = e.target; applyFmt(k); }
+});
 
 /* ================= start ================= */
 (async function init() {

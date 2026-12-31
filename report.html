@@ -900,7 +900,7 @@ function listSelect(s, key, dflt, label) {
 }
 function findingsEditor(s, rerender) {
   const wrap = h('div', { class: 'stack' });
-  wrap.append(h('div', { class: 'row2' }, h('div', { class: 'grow' }, listSelect(s, 'listStyle', 'plain', 'Style of the Finding and Action text')), h('span', { class: 'subtle', style: 'flex:2 1 240px' }, 'The heading (Finding: / Action:) sits on its own line. Type one item per line.')));
+  wrap.append(h('div', { class: 'row2' }, h('div', { class: 'grow' }, listSelect(s, 'listStyle', 'plain', 'Style of the Finding and Action text')), h('span', { class: 'subtle', style: 'flex:2 1 240px' }, 'The column headings already say Finding and Action, so they are not repeated on each row. Type one item per line.')));
   s.rows.forEach((r, ri) => {
     const ph = hasSrc(r.photo)
       ? photoCard(r.photo, { onDel: () => { r.photo = null; touch(); rerender(); } })
@@ -1215,7 +1215,7 @@ function buildDocx(S) {
     const ws = [560, 1750, 2450, 2700, 2433], A = { font: ARI, sz: 17 };
     const hd = ['No.', 'Location / component', 'Inspection photo', 'Problem finding / condition', 'Recommended countermeasure / solution'];
     const lst = s.listStyle || 'plain';
-    const lab = (pre, t) => { t = (t || '').trim(); if (!t) return [para('')]; return [para(runs(pre + ':', { ...A, b: 1 }), { before: 40, after: 30, keepNext: 1 }), ...listParas(t.replace(new RegExp('^' + pre + ':?\\s*', 'i'), ''), lst, A, { after: 30 }, 0, 200)]; };
+    const lab = (pre, t) => { t = (t || '').trim(); if (!t) return [para('')]; return listParas(t.replace(new RegExp('^' + pre + ':?\\s*', 'i'), ''), lst, A, { before: 20, after: 30 }, 0, 200); };
     const rows = [tr(hd.map((t, i) => tc(ws[i], [para(runs(t, { ...A, b: 1 }), { jc: 'center', before: 40, after: 40 })], { shade: 'DDEBF7' })), { hdr: 1 })];
     s.rows.forEach((r, ri) => {
       const pc = [];
@@ -1483,7 +1483,7 @@ function renderDoc(S) {
       const ws = [560, 1750, 2450, 2700, 2433], A = { sans: 1, sz: 17 };
       const hd = ['No.', 'Location / component', 'Inspection photo', 'Problem finding / condition', 'Recommended countermeasure / solution'];
       const lst = s.listStyle || 'plain';
-      const lab = (pre, t) => { t = (t || '').trim(); if (!t) return [P('')]; return [P([{ t: pre + ':', b: 1 }], { ...A, before: 40, after: 30 }), ...listEls(t.replace(new RegExp('^' + pre + ':?\\s*', 'i'), ''), lst, { ...A, after: 30 }, 0, 200)]; };
+      const lab = (pre, t) => { t = (t || '').trim(); if (!t) return [P('')]; return listEls(t.replace(new RegExp('^' + pre + ':?\\s*', 'i'), ''), lst, { ...A, before: 20, after: 30 }, 0, 200); };
       const units = s.rows.map((r, ri) => {
         const pc = [];
         if (hasSrc(r.photo)) pc.push(IMG(r.photo, ws[2] / 567 - 0.4, 3.8, { before: 60, after: 30 }));
